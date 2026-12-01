@@ -4,5 +4,5 @@ namespace HotelBookingAPI.Services;
 
 public interface IJwtTokenGenerator
 {
-    (string Token, DateTime Expires) Generate(User user);
+    (string Token, DateTime Expires) Generate(User user, int sessionId);
 }

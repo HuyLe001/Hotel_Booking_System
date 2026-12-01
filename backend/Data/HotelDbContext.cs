@@ -15,6 +15,9 @@ public class HotelDbContext : DbContext
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<RefreshSession> RefreshSessions => Set<RefreshSession>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<PaymentClaim> PaymentClaims => Set<PaymentClaim>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -25,6 +28,12 @@ public class HotelDbContext : DbContext
 
         modelBuilder.Entity<Booking>()
             .Property(x => x.TotalPrice).HasPrecision(18, 2);
+
+        modelBuilder.Entity<Booking>()
+            .Property(x => x.CheckInDate).HasColumnType("timestamp without time zone");
+
+        modelBuilder.Entity<Booking>()
+            .Property(x => x.CheckOutDate).HasColumnType("timestamp without time zone");
 
         modelBuilder.Entity<Booking>()
             .Property(b => b.Status)
@@ -40,6 +49,30 @@ public class HotelDbContext : DbContext
 
         modelBuilder.Entity<User>()
             .HasIndex(x => x.Username).IsUnique();
+
+        modelBuilder.Entity<RefreshSession>()
+            .HasIndex(x => x.TokenHash).IsUnique();
+
+        modelBuilder.Entity<RefreshSession>()
+            .HasOne(x => x.User)
+            .WithMany()
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<AuditLog>()
+            .HasIndex(x => x.CreatedAtUtc);
+
+        modelBuilder.Entity<PaymentClaim>()
+            .Property(x => x.Amount).HasPrecision(18, 2);
+
+        modelBuilder.Entity<PaymentClaim>()
+            .HasOne(x => x.Booking)
+            .WithMany()
+            .HasForeignKey(x => x.BookingId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<PaymentClaim>()
+            .HasIndex(x => new { x.BookingId, x.Status });
 
         // Quan hệ n-n: Room <-> Amenity
         modelBuilder.Entity<Room>()

@@ -10,7 +10,7 @@ public interface IBookingService
     Task<List<RoomDto>> GetAvailableRoomsAsync(DateTime checkIn, DateTime checkOut, int? roomTypeId);
     Task<BookingDto> CreateAsync(CreateBookingDto dto, CurrentUser user);
     Task UpdateDatesAsync(int id, UpdateBookingDatesDto dto, CurrentUser user);
-    Task ConfirmAsync(int id);
+    Task ConfirmAsync(int id, CurrentUser user);
     Task CancelAsync(int id, CurrentUser user);
-    Task DeleteAsync(int id);
+    Task DeleteAsync(int id, CurrentUser user);
 }

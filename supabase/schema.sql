@@ -146,5 +146,7 @@ select setval(pg_get_serial_sequence('public."Users"', 'Id'),
 
 commit;
 
--- Note: the API currently creates the admin user at startup using BCrypt.
--- Do not insert a plain-text password into public."Users".
+-- The API only bootstraps an Admin from BootstrapAdmin__Username and
+-- BootstrapAdmin__Password environment secrets when no Admin exists.
+-- Never insert a plain-text password into public."Users".
+-- Apply the EF migration AddSessionsClaimsAudit after this baseline schema.

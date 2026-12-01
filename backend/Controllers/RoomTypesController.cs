@@ -2,6 +2,7 @@
 using HotelBookingAPI.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
 
 namespace HotelBookingAPI.Controllers;
 
@@ -11,10 +12,12 @@ namespace HotelBookingAPI.Controllers;
 public class RoomTypesController : ControllerBase
 {
     private readonly IRoomTypeService _service;
+    private readonly AuditLogWriter _audit;
 
-    public RoomTypesController(IRoomTypeService service)
+    public RoomTypesController(IRoomTypeService service, AuditLogWriter audit)
     {
         _service = service;
+        _audit = audit;
     }
 
     // GET: api/RoomTypes
@@ -38,6 +41,7 @@ public class RoomTypesController : ControllerBase
     public async Task<ActionResult<RoomTypeDto>> Create(CreateRoomTypeDto dto)
     {
         var created = await _service.CreateAsync(dto);
+        await AuditAsync("RoomType.Created", created.Id);
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
@@ -46,6 +50,7 @@ public class RoomTypesController : ControllerBase
     public async Task<IActionResult> Update(int id, UpdateRoomTypeDto dto)
     {
         await _service.UpdateAsync(id, dto);
+        await AuditAsync("RoomType.Updated", id);
         return NoContent();
     }
 
@@ -54,6 +59,14 @@ public class RoomTypesController : ControllerBase
     public async Task<IActionResult> Delete(int id)
     {
         await _service.DeleteAsync(id);
+        await AuditAsync("RoomType.Deleted", id);
         return NoContent();
+    }
+
+    private async Task AuditAsync(string action, int roomTypeId)
+    {
+        var userId = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : (int?)null;
+        _audit.Record(userId, "Admin", action, "RoomType", roomTypeId.ToString());
+        await _audit.SaveAsync();
     }
 }
