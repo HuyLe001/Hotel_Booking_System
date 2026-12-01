@@ -22,7 +22,9 @@ public class BookingsController : ControllerBase
     // Đọc thông tin người gọi từ token
     private CurrentUser CurrentUserInfo => new(
         User.IsInRole("Admin"),
-        int.TryParse(User.FindFirst("customerId")?.Value, out var id) ? id : null);
+        User.IsInRole("Staff"),
+        int.TryParse(User.FindFirst("customerId")?.Value, out var customerId) ? customerId : null,
+        int.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var userId) ? userId : 0);
 
     // GET: api/Bookings?status=Pending&customerId=1&roomId=1&from=2026-11-01&to=2026-11-30
     [HttpGet]
@@ -34,9 +36,11 @@ public class BookingsController : ControllerBase
         [FromQuery] DateTime? to)
     {
         BookingStatus? parsedStatus = null;
-        if (!string.IsNullOrEmpty(status) && Enum.TryParse<BookingStatus>(status, true, out var s))
+        if (!string.IsNullOrWhiteSpace(status))
         {
-            parsedStatus = s;
+            if (!Enum.TryParse<BookingStatus>(status, true, out var parsed) || !Enum.IsDefined(parsed))
+                throw new ArgumentException("Trạng thái booking không hợp lệ");
+            parsedStatus = parsed;
         }
 
         var filter = new BookingFilter
@@ -85,12 +89,12 @@ public class BookingsController : ControllerBase
         return NoContent();
     }
 
-    // PUT: api/Bookings/5/confirm  (chỉ Admin)
-    [Authorize(Roles = "Admin")]
+    // PUT: api/Bookings/5/confirm  (Admin hoặc Staff)
+    [Authorize(Roles = "Admin,Staff")]
     [HttpPut("{id:int}/confirm")]
     public async Task<IActionResult> Confirm(int id)
     {
-        await _service.ConfirmAsync(id);
+        await _service.ConfirmAsync(id, CurrentUserInfo);
         return NoContent();
     }
 
@@ -107,7 +111,7 @@ public class BookingsController : ControllerBase
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id)
     {
-        await _service.DeleteAsync(id);
+        await _service.DeleteAsync(id, CurrentUserInfo);
         return NoContent();
     }
 }

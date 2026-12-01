@@ -15,22 +15,28 @@ public class JwtTokenGenerator : IJwtTokenGenerator
         _config = config;
     }
 
-    public (string Token, DateTime Expires) Generate(User user)
+    public (string Token, DateTime Expires) Generate(User user, int sessionId)
     {
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
+        var keyValue = _config["Jwt:Key"]
+            ?? throw new InvalidOperationException("Jwt:Key chưa được cấu hình.");
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(keyValue));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.Username),
-            new(ClaimTypes.Role, user.Role)
+            new(ClaimTypes.Role, user.Role),
+            new("sessionId", sessionId.ToString())
         };
 
         if (user.CustomerId.HasValue)
             claims.Add(new Claim("customerId", user.CustomerId.Value.ToString()));
 
-        var expires = DateTime.UtcNow.AddMinutes(int.Parse(_config["Jwt:ExpireMinutes"]!));
+        if (!int.TryParse(_config["Jwt:ExpireMinutes"], out var expireMinutes) || expireMinutes <= 0)
+            throw new InvalidOperationException("Jwt:ExpireMinutes phải là số phút dương.");
+
+        var expires = DateTime.UtcNow.AddMinutes(expireMinutes);
 
         var token = new JwtSecurityToken(
             issuer: _config["Jwt:Issuer"],

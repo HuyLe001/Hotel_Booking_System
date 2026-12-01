@@ -81,6 +81,9 @@ public class BookingRepository : IBookingRepository
     public async Task<bool> CustomerExistsAsync(int customerId) =>
         await _context.Customers.AnyAsync(x => x.Id == customerId);
 
+    public async Task<bool> HasPaymentClaimsAsync(int bookingId) =>
+        await _context.PaymentClaims.AnyAsync(x => x.BookingId == bookingId);
+
     public async Task<Room?> GetRoomWithTypeAsync(int roomId) =>
         await _context.Rooms
             .AsNoTracking()
@@ -94,6 +97,38 @@ public class BookingRepository : IBookingRepository
             (excludeBookingId == null || b.Id != excludeBookingId) &&
             b.CheckInDate < checkOut &&
             b.CheckOutDate > checkIn);
+
+    public async Task<bool> AddIfAvailableAsync(Booking booking)
+    {
+        await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        if (await HasOverlapAsync(booking.RoomId, booking.CheckInDate, booking.CheckOutDate))
+        {
+            await transaction.RollbackAsync();
+            return false;
+        }
+
+        await _context.Bookings.AddAsync(booking);
+        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return true;
+    }
+
+    public async Task<bool> UpdateDatesIfAvailableAsync(Booking booking, DateTime checkIn, DateTime checkOut, decimal totalPrice)
+    {
+        await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        if (await HasOverlapAsync(booking.RoomId, checkIn, checkOut, booking.Id))
+        {
+            await transaction.RollbackAsync();
+            return false;
+        }
+
+        booking.CheckInDate = checkIn;
+        booking.CheckOutDate = checkOut;
+        booking.TotalPrice = totalPrice;
+        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return true;
+    }
 
     public async Task AddAsync(Booking entity) =>
         await _context.Bookings.AddAsync(entity);

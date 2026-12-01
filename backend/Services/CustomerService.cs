@@ -29,7 +29,9 @@ public class CustomerService : ICustomerService
 
     public async Task<CustomerDto> CreateAsync(CreateCustomerDto dto)
     {
-        var email = dto.Email.Trim();
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(dto.FullName))
+            throw new ArgumentException("Họ tên là bắt buộc");
 
         if (await _repo.EmailExistsAsync(email))
             throw new ArgumentException("Email đã được sử dụng");
@@ -38,7 +40,7 @@ public class CustomerService : ICustomerService
         {
             FullName = dto.FullName.Trim(),
             Email = email,
-            Phone = dto.Phone
+            Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim()
         };
 
         await _repo.AddAsync(customer);
@@ -53,14 +55,16 @@ public class CustomerService : ICustomerService
         var customer = await _repo.GetForUpdateAsync(id)
             ?? throw new KeyNotFoundException($"Không tìm thấy khách hàng có Id = {id}");
 
-        var email = dto.Email.Trim();
+        var email = dto.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(dto.FullName))
+            throw new ArgumentException("Họ tên là bắt buộc");
 
         if (await _repo.EmailExistsAsync(email, excludeId: id))
             throw new ArgumentException("Email đã được sử dụng");
 
         customer.FullName = dto.FullName.Trim();
         customer.Email = email;
-        customer.Phone = dto.Phone;
+        customer.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
 
         await _repo.SaveChangesAsync();
     }

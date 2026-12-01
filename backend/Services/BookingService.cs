@@ -8,21 +8,30 @@ namespace HotelBookingAPI.Services;
 public class BookingService : IBookingService
 {
     private readonly IBookingRepository _repo;
+    private readonly AuditLogWriter _audit;
 
-    public BookingService(IBookingRepository repo)
+    public BookingService(IBookingRepository repo, AuditLogWriter audit)
     {
         _repo = repo;
+        _audit = audit;
     }
 
     public async Task<List<BookingDto>> GetAllAsync(BookingFilter filter, CurrentUser user)
     {
-        if (!user.IsAdmin)
+        if (!user.IsOperator)
         {
             if (user.CustomerId == null)
                 throw new UnauthorizedAccessException(NoPermission);
 
             filter.CustomerId = user.CustomerId;
         }
+
+        if (filter.From.HasValue)
+            filter.From = AsBookingDate(filter.From.Value);
+        if (filter.To.HasValue)
+            filter.To = AsBookingDate(filter.To.Value);
+        if (filter.From.HasValue && filter.To.HasValue && filter.From.Value > filter.To.Value)
+            throw new ArgumentException("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc");
 
         var items = await _repo.GetAllAsync(filter);
         return items.Select(ToDto).ToList();
@@ -42,18 +51,18 @@ public class BookingService : IBookingService
         if (checkOut.Date <= checkIn.Date)
             throw new ArgumentException("Ngày trả phòng phải sau ngày nhận phòng");
 
-        var rooms = await _repo.GetAvailableRoomsAsync(checkIn.Date, checkOut.Date, roomTypeId);
+        var rooms = await _repo.GetAvailableRoomsAsync(AsBookingDate(checkIn), AsBookingDate(checkOut), roomTypeId);
         return rooms.Select(ToRoomDto).ToList();
     }
 
     public async Task<BookingDto> CreateAsync(CreateBookingDto dto, CurrentUser user)
     {
-        var customerId = user.IsAdmin ? dto.CustomerId : user.CustomerId;
+        var customerId = user.IsOperator ? dto.CustomerId : user.CustomerId;
         if (customerId == null)
             throw new UnauthorizedAccessException(NoPermission);
 
-        var checkIn = dto.CheckInDate.Date;
-        var checkOut = dto.CheckOutDate.Date;
+        var checkIn = AsBookingDate(dto.CheckInDate);
+        var checkOut = AsBookingDate(dto.CheckOutDate);
 
         ValidateDates(checkIn, checkOut);
 
@@ -66,9 +75,6 @@ public class BookingService : IBookingService
         if (room.Status != "Available")
             throw new ArgumentException("Phòng đang bảo trì, không thể đặt");
 
-        if (await _repo.HasOverlapAsync(dto.RoomId, checkIn, checkOut))
-            throw new ArgumentException("Phòng đã có người đặt trong khoảng thời gian này");
-
         var booking = new Booking
         {
             CustomerId = customerId.Value,
@@ -79,7 +85,11 @@ public class BookingService : IBookingService
             Status = BookingStatus.Pending
         };
 
-        await _repo.AddAsync(booking);
+        if (!await _repo.AddIfAvailableAsync(booking))
+            throw new ArgumentException("Phòng đã có người đặt trong khoảng thời gian này");
+
+        _audit.Record(user.UserId, user.IsAdmin ? "Admin" : user.IsStaff ? "Staff" : "Customer",
+            "Booking.Created", "Booking", booking.Id.ToString());
         await _repo.SaveChangesAsync();
 
         var saved = await _repo.GetByIdAsync(booking.Id);
@@ -96,23 +106,23 @@ public class BookingService : IBookingService
         if (booking.Status != BookingStatus.Pending)
             throw new ArgumentException("Chỉ được đổi ngày khi booking đang ở trạng thái Pending");
 
-        var checkIn = dto.CheckInDate.Date;
-        var checkOut = dto.CheckOutDate.Date;
+        var checkIn = AsBookingDate(dto.CheckInDate);
+        var checkOut = AsBookingDate(dto.CheckOutDate);
 
         ValidateDates(checkIn, checkOut);
-
-        if (await _repo.HasOverlapAsync(booking.RoomId, checkIn, checkOut, excludeBookingId: id))
+        var price = CalculatePrice(checkIn, checkOut, booking.Room!.RoomType!.PricePerNight);
+        if (!await _repo.UpdateDatesIfAvailableAsync(booking, checkIn, checkOut, price))
             throw new ArgumentException("Phòng đã có người đặt trong khoảng thời gian này");
 
-        booking.CheckInDate = checkIn;
-        booking.CheckOutDate = checkOut;
-        booking.TotalPrice = CalculatePrice(checkIn, checkOut, booking.Room!.RoomType!.PricePerNight);
-
+        RecordAudit(user, "Booking.DatesUpdated", id);
         await _repo.SaveChangesAsync();
     }
 
-    public async Task ConfirmAsync(int id)
+    public async Task ConfirmAsync(int id, CurrentUser user)
     {
+        if (!user.IsOperator)
+            throw new UnauthorizedAccessException(NoPermission);
+
         var booking = await _repo.GetForUpdateAsync(id)
             ?? throw new KeyNotFoundException($"Không tìm thấy booking có Id = {id}");
 
@@ -120,6 +130,7 @@ public class BookingService : IBookingService
             throw new ArgumentException("Chỉ xác nhận được booking đang ở trạng thái Pending");
 
         booking.Status = BookingStatus.Confirmed;
+        RecordAudit(user, "Booking.Confirmed", id);
         await _repo.SaveChangesAsync();
     }
 
@@ -137,26 +148,37 @@ public class BookingService : IBookingService
             throw new ArgumentException("Không thể hủy booking đã đến ngày nhận phòng");
 
         booking.Status = BookingStatus.Cancelled;
+        RecordAudit(user, "Booking.Cancelled", id);
         await _repo.SaveChangesAsync();
     }
 
-    public async Task DeleteAsync(int id)
+    public async Task DeleteAsync(int id, CurrentUser user)
     {
+        if (!user.IsAdmin)
+            throw new UnauthorizedAccessException(NoPermission);
+
         var booking = await _repo.GetForUpdateAsync(id)
             ?? throw new KeyNotFoundException($"Không tìm thấy booking có Id = {id}");
 
         if (booking.Status != BookingStatus.Cancelled)
             throw new ArgumentException("Chỉ được xóa booking đã hủy");
+        if (await _repo.HasPaymentClaimsAsync(id))
+            throw new ArgumentException("Không thể xóa booking đã có yêu cầu thanh toán");
 
         _repo.Remove(booking);
+        RecordAudit(user, "Booking.Deleted", id);
         await _repo.SaveChangesAsync();
     }
 
     private const string NoPermission = "Bạn không có quyền thực hiện thao tác này";
 
+    private void RecordAudit(CurrentUser user, string action, int bookingId) =>
+        _audit.Record(user.UserId, user.IsAdmin ? "Admin" : user.IsStaff ? "Staff" : "Customer",
+            action, "Booking", bookingId.ToString());
+
     private static void EnsureCanAccess(int bookingCustomerId, CurrentUser user)
     {
-        if (!user.IsAdmin && user.CustomerId != bookingCustomerId)
+        if (!user.IsOperator && user.CustomerId != bookingCustomerId)
             throw new UnauthorizedAccessException(NoPermission);
     }
 
@@ -171,6 +193,9 @@ public class BookingService : IBookingService
 
     private static decimal CalculatePrice(DateTime checkIn, DateTime checkOut, decimal pricePerNight) =>
         (checkOut - checkIn).Days * pricePerNight;
+
+    private static DateTime AsBookingDate(DateTime value) =>
+        DateTime.SpecifyKind(value.Date, DateTimeKind.Unspecified);
 
     private static BookingDto ToDto(Booking x) => new()
     {
